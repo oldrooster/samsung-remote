@@ -38,8 +38,8 @@ export function summariseInfo(info) {
     mac: d.wifiMac || '',
     powerState: d.PowerState || 'on', // 2016–17 models don't report it; if they answer they're on
     tokenAuth: d.TokenAuthSupport === 'true',
-    // 'wired' or 'wireless'. Matters for Wake-on-LAN: the API only reports the Wi-Fi MAC (wifiMac),
-    // which won't wake a TV that's plugged in by cable.
+    // 'wired' or 'wireless'. Matters for Wake-on-LAN: the API's MAC field is called wifiMac, and some models
+    // really do put the Wi-Fi MAC there, which won't wake a TV on a cable. (Others report the cable MAC.)
     networkType: d.networkType || '',
   };
 }
@@ -214,7 +214,8 @@ export async function sendText(tv, onToken, text) {
   await send(tv, onToken, { method: 'ms.remote.control', params: { TypeOfRemote: 'SendInputEnd' } });
 }
 
-export const LAUNCH_METHODS = ['DEEP_LINK', 'NATIVE_LAUNCH', 'REST'];
+// Tried in this order. REST first: it's the only one that answers straight away with a yes or no.
+export const LAUNCH_METHODS = ['REST', 'DEEP_LINK', 'NATIVE_LAUNCH'];
 
 /**
  * Which of an app's IDs does this TV have? Asks the TV about each (2016–19 TVs answer; newer ones may
@@ -229,8 +230,7 @@ export async function rankAppIds(ip, appIds) {
 }
 
 /**
- * One launch attempt: app ID + method (DEEP_LINK / NATIVE_LAUNCH over the websocket, or REST for
- * 2016–19 TVs). Returns as soon as the request is sent, with `outcome`: a promise of what the TV said:
+ * One launch attempt: app ID + method (REST, or DEEP_LINK / NATIVE_LAUNCH over the websocket). Returns as soon as the request is sent, with `outcome`: a promise of what the TV said:
  *   'ok'      the TV confirmed it
  *   'refused' the TV said no
  *   'silent'  no answer within a few seconds (some TVs never answer, even when the launch works)
@@ -238,8 +238,8 @@ export async function rankAppIds(ip, appIds) {
  */
 export async function launchWith(tv, onToken, appId, method) {
   if (method === 'REST') {
-    const ok = await restLaunch(tv.ip, appId).catch(() => false);
-    return { outcome: Promise.resolve(ok ? 'ok' : 'refused') };
+    // Not awaited, so a slow TV doesn't hold up the phone; a "no" moves on to the next method.
+    return { outcome: restLaunch(tv.ip, appId).then((ok) => (ok ? 'ok' : 'refused'), () => 'refused') };
   }
   await getSocket(tv, onToken); // surfaces "TV is off" now, rather than in the background
   const outcome = request(

@@ -451,10 +451,12 @@ function tvCard(tv) {
       <label class="sub">MAC address (for turning it on)</label>
       <input type="text" name="mac" value="${esc(tv.mac)}" placeholder="aa:bb:cc:dd:ee:ff" />
       ${
-        tv.networkType === 'wired'
-          ? `<p class="note warn" style="margin:0">This TV is plugged in by cable, but Samsung only reports its Wi-Fi MAC,
-              which won't wake it. Enter the cable MAC: with the TV on, run <code>ip neigh show ${esc(tv.ip)}</code>
-              on the server, or find the TV in your router's device list.</p>`
+        tv.networkType === 'wired' && !tv.macConfirmed
+          ? `<div class="inline" style="align-items:flex-start">
+              <p class="note" style="margin:0;flex:1">This TV is on a cable. Some models report their Wi-Fi MAC here,
+                which won't wake them: check it matches the TV in your router's device list.</p>
+              <button class="btn" data-act="mac-ok">It's correct</button>
+            </div>`
           : ''
       }
       <label class="sub">Favourite apps</label>
@@ -561,6 +563,7 @@ async function onSettingsClick(e) {
   const act = e.target.closest('[data-act]')?.dataset.act;
 
   if (act === 'pair') return pair(tv);
+  if (act === 'mac-ok') return updateTv(tv, { macConfirmed: true });
   if (act === 'remove') {
     if (!confirm(`Remove ${tv.name}?`)) return;
     await api(`/api/tvs/${tv.id}`, { method: 'DELETE' }).catch((err) => toast(err.message));

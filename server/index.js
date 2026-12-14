@@ -31,6 +31,7 @@ function publicTv(tv) {
     mac: tv.mac,
     model: tv.model,
     networkType: tv.networkType || '',
+    macConfirmed: Boolean(tv.macConfirmed),
     paired: tv.tokenAuth ? Boolean(tv.token) : Boolean(tv.pairedAt),
     favourites: favouritesFor(tv),
   };
@@ -87,7 +88,11 @@ app.patch('/api/tvs/:id', (req, res) => {
   if (!tv) return;
   const { name, ip, mac, favourites } = req.body;
   if (typeof name === 'string' && name.trim()) tv.name = name.trim();
-  if (typeof mac === 'string') tv.mac = mac.trim();
+  if (typeof mac === 'string' && mac.trim() !== tv.mac) {
+    tv.mac = mac.trim();
+    tv.macConfirmed = true; // typed in by hand, so no need to keep asking
+  }
+  if (req.body.macConfirmed === true) tv.macConfirmed = true;
   if (typeof ip === 'string' && ip.trim() && ip.trim() !== tv.ip) {
     tv.ip = ip.trim();
     tvApi.dropConnection(tv.id);
@@ -190,6 +195,7 @@ app.post('/api/tvs/:id/text', async (req, res) => {
  *   we move on to the next attempt. So even a silent TV settles on whatever works, then stays fast.
  */
 const RETRY_MS = 10000;
+const METHOD_ORDER = tvApi.LAUNCH_METHODS.join(',');
 
 app.post('/api/tvs/:id/launch', async (req, res) => {
   const tv = requireTv(req, res);
@@ -200,8 +206,14 @@ app.post('/api/tvs/:id/launch', async (req, res) => {
   tv.launches ||= {};
   delete tv.appIdCache; // replaced by tv.launches
   let memo = tv.launches[fav.key];
-  if (!memo || !sameIds(memo.ids, fav.appIds)) {
-    memo = tv.launches[fav.key] = { ids: await tvApi.rankAppIds(tv.ip, fav.appIds), attempt: 0, confirmed: false };
+  // Start over if the app's IDs or the method order changed since we learned it.
+  if (!memo || !sameIds(memo.ids, fav.appIds) || memo.methods !== METHOD_ORDER) {
+    memo = tv.launches[fav.key] = {
+      ids: await tvApi.rankAppIds(tv.ip, fav.appIds),
+      methods: METHOD_ORDER,
+      attempt: 0,
+      confirmed: false,
+    };
   }
   const now = Date.now();
   if (!memo.confirmed && memo.lastTap && now - memo.lastTap < RETRY_MS) {

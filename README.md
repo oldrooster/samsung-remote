@@ -54,9 +54,9 @@ Device Connection Manager → Device List, delete "Home Remote", then Re-pair.
 ## Turning TVs on
 
 When a TV is off, its network remote API is off too, so power-on uses Wake-on-LAN. On each TV, turn on
-**Power On with Mobile** (Settings → General → Network → Expert Settings). Check the MAC in Settings:
-Samsung only reports the Wi-Fi MAC, so for a TV on a cable, enter its wired MAC (from your router's
-device list).
+**Power On with Mobile** (Settings → General → Network → Expert Settings). For a TV on a cable,
+check the MAC in Settings against your router's device list: some models report their Wi-Fi MAC instead
+of the cable one.
 
 Wake-on-LAN packets are broadcasts, which can't leave a Docker bridge network or cross from one subnet
 to another. If the server isn't on the TVs' network, run the small **wake relay** on something that is

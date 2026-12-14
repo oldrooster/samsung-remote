@@ -1,0 +1,267 @@
+/* A dark, uncluttered remote sized for one-handed phone use. */
+
+:root {
+  --bg: #111317;
+  --surface: #1c1f25;
+  --raised: #262a32;
+  --pressed: #343944;
+  --line: #2f333b;
+  --text: #e8eaee;
+  --muted: #8b919c;
+  --accent: #4f8cff;
+  --danger: #ff5a52;
+  --ok: #3ccf7a;
+  --radius: 18px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button, input { font: inherit; color: inherit; }
+button { touch-action: manipulation; cursor: pointer; }
+svg { display: block; }
+
+#app {
+  max-width: 420px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 12px) 20px calc(env(safe-area-inset-bottom) + 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ---------- Header ---------- */
+
+.top { display: flex; align-items: center; gap: 10px; }
+
+.tv-picker {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  text-align: left;
+}
+.tv-picker .name { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-picker .chev { color: var(--muted); }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.dot.standby { background: #e5a00d; }
+
+.icon-btn {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+/* ---------- Remote buttons ---------- */
+
+.key {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: var(--raised);
+  border-radius: var(--radius);
+  height: 60px;
+  transition: background 0.08s, transform 0.08s;
+}
+.key.down, .key:active { background: var(--pressed); transform: scale(0.96); }
+.key.power { background: #3a1d1f; color: var(--danger); }
+.key.power.down { background: #55262a; }
+
+.row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+
+.favs { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; }
+.favs::-webkit-scrollbar { display: none; }
+.fav {
+  flex: 1 0 auto;
+  min-width: 110px;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff;
+  transition: filter 0.08s, transform 0.08s;
+}
+.fav:active, .fav.down { filter: brightness(1.25); transform: scale(0.96); }
+
+/* The D-pad: a ring with four arrow wedges and an OK button in the middle. */
+.dpad {
+  position: relative;
+  width: min(300px, 78vw);
+  aspect-ratio: 1;
+  margin: auto; /* soaks up spare height on tall phones, keeping the pad centred */
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.dpad .arrow {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  border-radius: 50%;
+}
+.dpad .arrow.down { background: var(--pressed); }
+.dpad .up    { top: 4%;  left: 33%; width: 34%; height: 30%; }
+.dpad .dn    { bottom: 4%; left: 33%; width: 34%; height: 30%; }
+.dpad .lt    { left: 4%; top: 33%; width: 30%; height: 34%; }
+.dpad .rt    { right: 4%; top: 33%; width: 30%; height: 34%; }
+.dpad .ok {
+  position: absolute;
+  inset: 31%;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 800;
+  font-size: 20px;
+  transition: transform 0.08s, filter 0.08s;
+}
+.dpad .ok.down { transform: scale(0.95); filter: brightness(1.2); }
+
+.label { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.key .stack { display: grid; justify-items: center; }
+
+/* ---------- Empty state ---------- */
+
+.empty { margin: auto; text-align: center; color: var(--muted); display: grid; gap: 16px; justify-items: center; }
+
+/* ---------- Sheets (TV picker, settings, typing) ---------- */
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.55);
+  animation: fade 0.15s;
+}
+.sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 18px 18px calc(env(safe-area-inset-bottom) + 22px);
+  background: var(--surface);
+  border-radius: 22px 22px 0 0;
+  animation: slide 0.2s ease-out;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.sheet h2 { margin: 0 0 14px; font-size: 20px; display: flex; justify-content: space-between; align-items: center; }
+.sheet h3 { margin: 22px 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+@keyframes fade { from { opacity: 0; } }
+@keyframes slide { from { transform: translateY(40px); opacity: 0; } }
+
+.list-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  margin-bottom: 8px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--raised);
+  text-align: left;
+}
+.list-item.current { box-shadow: inset 0 0 0 2px var(--accent); }
+.list-item .grow { flex: 1; min-width: 0; }
+.sub { font-size: 13px; color: var(--muted); }
+
+.card { padding: 14px; margin-bottom: 12px; border-radius: 16px; background: var(--raised); display: grid; gap: 10px; }
+.card-head { display: flex; gap: 8px; align-items: center; }
+
+input[type='text'] {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  outline: none;
+  font-size: 16px; /* 16px stops iOS zooming in on focus */
+}
+input[type='text']:focus { border-color: var(--accent); }
+
+.inline { display: flex; gap: 8px; align-items: center; }
+
+.btn {
+  flex: none;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--pressed);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.btn.primary { background: var(--accent); color: #fff; }
+.btn.danger { background: transparent; color: var(--danger); }
+.btn:disabled { opacity: 0.5; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 14px;
+}
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.note { font-size: 14px; color: var(--muted); margin: 6px 0; }
+.note.warn { color: #e5a00d; }
+
+.spinner {
+  width: 16px; height: 16px; flex: none;
+  border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- Toast ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom) + 24px);
+  z-index: 20;
+  max-width: 90vw;
+  padding: 12px 18px;
+  transform: translateX(-50%);
+  border-radius: 14px;
+  background: #3a1d1f;
+  color: #ffd9d6;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.4);
+  animation: fade 0.15s;
+}
+.toast.info { background: var(--raised); color: var(--text); }

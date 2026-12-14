@@ -1,0 +1,21 @@
+# Runs the remote next to Caddy. Point Caddy at samsung-remote:3000, e.g.
+#   remote.example.lan { reverse_proxy samsung-remote:3000 }
+#
+# It reaches the TVs over the normal LAN through Docker's NAT, so scanning and buttons work from the
+# bridge network. Turning a TV ON (Wake-on-LAN) is best-effort from here: see README.md.
+services:
+  samsung-remote:
+    image: ${REGISTRY:?set REGISTRY in .env}/samsung-remote:latest   # REGISTRY comes from .env next to this file
+    container_name: samsung-remote
+    restart: unless-stopped
+    environment:
+      TZ: Pacific/Auckland
+      # SCAN_SUBNET: 192.168.1.0/24   # pre-fills the Scan box (you can also just type it in the app)
+    volumes:
+      - ./data:/data
+    networks:
+      - caddy
+
+networks:
+  caddy:
+    external: true   # change to the name of the network your Caddy container is on

@@ -214,6 +214,8 @@ input[type='text'] {
 input[type='text']:focus { border-color: var(--accent); }
 
 .inline { display: flex; gap: 8px; align-items: center; }
+.slash { font-size: 22px; color: var(--muted); }
+input[type='text'].mask { width: 3.4em; flex: none; text-align: center; }
 
 .btn {
   flex: none;

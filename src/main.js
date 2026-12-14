@@ -307,7 +307,7 @@ function renderSettings(sheet = $('.sheet[data-kind="settings"]')) {
     <p class="note">Turn the TV on first. Scan your home network, or type the TV's IP address
       (on the TV: Settings → General → Network → Network Status → IP Settings).</p>
     <form class="inline" data-form="scan">
-      <input type="text" name="subnet" inputmode="decimal" placeholder="192.168.1.0/24" value="${esc(state.settings.subnet)}" />
+      ${subnetFields()}
       <button class="btn primary" ${scanning ? 'disabled' : ''}>${scanning ? 'Scanning…' : 'Scan'}</button>
     </form>
     ${scanResults ? scanList() : ''}
@@ -361,6 +361,15 @@ function tvCard(tv) {
     </div>`;
 }
 
+// Address and mask are separate boxes: phone number pads have a "." but no "/".
+function subnetFields() {
+  const [addr = '', mask = '24'] = (state.settings.subnet || '').split('/');
+  return `
+    <input type="text" name="addr" inputmode="decimal" placeholder="192.168.1.0" value="${esc(addr)}" aria-label="Network address" />
+    <span class="slash">/</span>
+    <input type="text" name="mask" inputmode="numeric" maxlength="2" value="${esc(mask)}" aria-label="Mask bits" class="mask" />`;
+}
+
 function scanList() {
   if (!scanResults.length) return '<p class="note">No TVs found. Are they switched on, and is that the right network?</p>';
   return scanResults
@@ -380,8 +389,9 @@ async function onSettingsSubmit(e) {
     scanning = true;
     renderSettings();
     try {
-      scanResults = await api('/api/scan', { body: { subnet: form.subnet.value } });
-      state.settings.subnet = form.subnet.value;
+      const subnet = `${form.addr.value.trim()}/${form.mask.value.trim() || 24}`;
+      scanResults = await api('/api/scan', { body: { subnet } });
+      state.settings.subnet = subnet;
     } catch (err) {
       toast(err.message);
     }

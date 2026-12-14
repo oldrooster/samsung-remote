@@ -91,6 +91,28 @@ Without a relay, the remote sends the packet straight to the TV's IP and the sub
 sometimes works when the server and TVs share a network. Everything else, including power-off, works
 either way.
 
+## Adding other apps
+
+Each TV's card in Settings has **Add an app by ID**: give it a name and the app's Tizen ID, and the
+remote asks the TV whether it has that app before adding it as a favourite. IDs look like
+`3201907018807`, and some apps have different IDs on different TV years.
+
+Finding an ID:
+
+1. **Search** for "*app name* Samsung Tizen app ID". Community lists (the homebridge-samsung-tizen and
+   samsungctl GitHub issues about app IDs) cover the big international apps, but not NZ ones like
+   TVNZ+, ThreeNow or Neon.
+2. **Read it off the TV**, which always works. It takes a computer with Samsung's `sdb` tool (part of
+   Tizen Studio):
+   - On the TV, open **Apps**, then type **1 2 3 4 5** with the remote's number keys (on remotes without
+     numbers, use the on-screen 123 pad). Switch **Developer mode** on, enter the computer's IP address,
+     and restart the TV.
+   - On the computer: `sdb connect <TV ip>`, then `sdb shell 0 applist`. It prints every installed app
+     with its ID.
+   - Turn Developer mode off again afterwards.
+3. On **2016–2019 TVs**, "Apps on this TV…" on the TV's card lists installed apps and their IDs directly.
+   Newer TVs don't share that list.
+
 ## How it works
 
 - `server/tv.js` – the Samsung protocol: REST info on `:8001`, and a websocket on `wss://:8002`

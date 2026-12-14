@@ -46,11 +46,17 @@ export function summariseInfo(info) {
 
 /** Is the app installed? (404 if not.) Used to pick the right ID when an app has several. */
 async function appExists(ip, appId) {
+  return (await appStatus(ip, appId)) === 'installed';
+}
+
+/** 'installed', 'missing' (the TV said 404), or 'unknown' (no clear answer: some TVs don't say). */
+export async function appStatus(ip, appId) {
   try {
-    const res = await fetch(`http://${ip}:8001/api/v2/applications/${appId}`, { signal: AbortSignal.timeout(2000) });
-    return res.ok;
+    const res = await fetch(`http://${ip}:8001/api/v2/applications/${encodeURIComponent(appId)}`, { signal: AbortSignal.timeout(2000) });
+    if (res.ok) return 'installed';
+    return res.status === 404 ? 'missing' : 'unknown';
   } catch {
-    return false;
+    return 'unknown';
   }
 }
 

@@ -137,9 +137,7 @@ function renderRemote() {
       <button class="key" data-open="type" aria-label="Type text">${ICON.keyboard}</button>
     </div>
 
-    <div class="favs">
-      ${tv.favourites.map((a) => `<button class="fav" data-app="${esc(a.key)}" style="background:${esc(a.color)}">${esc(a.name)}</button>`).join('')}
-    </div>
+    ${appButtons(tv.favourites)}
 
     <div class="dpad">
       <button class="arrow up" data-key="KEY_UP" data-repeat aria-label="Up">${ICON.up}</button>
@@ -164,6 +162,42 @@ function renderRemote() {
     </div>`;
 }
 
+// Favourite apps: one button each for one or two apps; from three, a "Launch app" drop-down keeps it tidy.
+const appTile = (a) => `<button class="fav" data-app="${esc(a.key)}" style="${tileStyle(a.color)}">${esc(a.name)}</button>`;
+
+/** Background plus black or white text, whichever reads better on it. */
+function tileStyle(color) {
+  const hex = /^#[0-9a-f]{6}$/i.test(color) ? color : '#555555';
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const light = 0.299 * r + 0.587 * g + 0.114 * b > 170;
+  return `background:${hex};color:${light ? '#111' : '#fff'}`;
+}
+
+// Quick colour picks for apps added by ID (the last swatch opens the phone's own colour picker).
+const SWATCHES = ['#00a3ad', '#e6007e', '#7b3fe4', '#1e88e5', '#2e7d32', '#f2b705', '#ff6a13', '#555555'];
+function appButtons(apps) {
+  if (!apps.length) return '';
+  if (apps.length < 3) return `<div class="favs">${apps.map(appTile).join('')}</div>`;
+  return `
+    <div class="app-launcher">
+      <button class="launcher" data-appmenu aria-expanded="false">Launch app <span class="chev">${ICON.chevron}</span></button>
+      <div class="app-menu" hidden>${apps.map(appTile).join('')}</div>
+    </div>`;
+}
+
+function setAppMenu(open) {
+  const menu = $('.app-menu');
+  if (!menu) return;
+  menu.hidden = !open;
+  $('[data-appmenu]').setAttribute('aria-expanded', String(open));
+}
+
+// Tapping the button toggles the list; tapping anywhere outside it closes it.
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('[data-appmenu]')) return setAppMenu($('.app-menu').hidden);
+  if (!e.target.closest('.app-menu')) setAppMenu(false);
+});
+
 // Presses: react on pointerdown (feels instant), and repeat arrows/volume while held.
 let repeatTimer = null;
 let pressedEl = null;
@@ -186,6 +220,7 @@ app.addEventListener('pointerdown', (e) => {
 
   if (el.dataset.app) {
     sendCommand('launch', { key: el.dataset.app });
+    setTimeout(() => setAppMenu(false), 150); // let the press show, then fold the list away
   } else if (el.hasAttribute('data-power')) {
     const tv = current();
     api(`/api/tvs/${tv.id}/power`, { body: {} })
@@ -292,6 +327,7 @@ const pairing = new Set(); // TV ids waiting for "Allow"
 let scanResults = null;
 let scanning = false;
 const installedApps = {}; // tv id → [{ appId, name }] once loaded
+const addAppOpen = new Set(); // TV ids with the "Add an app by ID" form open
 
 // --- Installing as a home-screen app ---
 // Android/Chrome/Edge offer a real install prompt (beforeinstallprompt). iPhone and iPad don't let a page
@@ -426,6 +462,9 @@ function renderSettings(sheet = $('.sheet[data-kind="settings"]')) {
     sheet.addEventListener('submit', onSettingsSubmit);
     sheet.addEventListener('click', onSettingsClick);
     sheet.addEventListener('change', onSettingsChange);
+    sheet.addEventListener('input', (e) => {
+      if (e.target.type === 'color') pickColour(e.target.closest('form'), e.target.value, e.target.closest('.swatch'));
+    });
   }
 }
 
@@ -471,7 +510,29 @@ function tvCard(tv) {
           .map((a) => `<button class="chip" data-custom="${esc(a.appId)}" data-name="${esc(a.name)}">${esc(a.name)}</button>`)
           .join('')}
       </div>
-      ${installedApps[tv.id] ? '' : '<button class="btn" data-act="apps" style="justify-self:start">More apps from this TV…</button>'}
+      <div class="inline">
+        ${installedApps[tv.id] ? '' : '<button class="btn" data-act="apps">Apps on this TV…</button>'}
+        <button class="btn" data-act="addapp-toggle">${addAppOpen.has(tv.id) ? 'Cancel' : 'Add an app by ID'}</button>
+      </div>
+      ${
+        addAppOpen.has(tv.id)
+          ? `<form class="relay-form" data-form="addapp" style="margin-top:0">
+              <div class="inline">
+                <input type="text" name="appName" placeholder="App name" autocomplete="off" />
+                <input type="text" name="appId" placeholder="ID" autocomplete="off" autocapitalize="off" spellcheck="false" />
+              </div>
+              <p class="note" style="margin:0">IDs look like <code>3201907018807</code>. Search the web for
+                "<i>app name</i> Samsung Tizen app ID", or read them off the TV (see the README).</p>
+              <label class="sub">Button colour</label>
+              <div class="swatches">
+                ${SWATCHES.map((c, i) => `<button type="button" class="swatch ${i ? '' : 'on'}" data-swatch="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join('')}
+                <label class="swatch custom" aria-label="Pick any colour"><input type="color" value="${SWATCHES[0]}" /></label>
+              </div>
+              <input type="hidden" name="color" value="${SWATCHES[0]}" />
+              <button class="fav preview" style="${tileStyle(SWATCHES[0])}">Check and add</button>
+            </form>`
+          : ''
+      }
     </div>`;
 }
 
@@ -513,6 +574,22 @@ async function onSettingsSubmit(e) {
     renderSettings();
   } else if (form.dataset.form === 'manual') {
     addTv(form.ip.value.trim());
+  } else if (form.dataset.form === 'addapp') {
+    const tv = state.tvs.find((t) => t.id === form.closest('[data-tv]').dataset.tv);
+    const name = form.appName.value.trim();
+    const appId = form.appId.value.trim();
+    if (!name || !appId) return toast('Enter a name and an ID');
+    try {
+      const { status } = await api(`/api/tvs/${tv.id}/check-app`, { body: { appId } });
+      if (status === 'missing' && !confirm(`${tv.name} says it doesn't have an app with ID ${appId}. Add it anyway?`)) return;
+      const favourites = [...tv.favourites.map((f) => (f.key.startsWith('custom-') ? f : f.key)), { name, appIds: [appId], color: form.color.value }];
+      await updateTv(tv, { favourites });
+      addAppOpen.delete(tv.id);
+      renderSettings();
+      toast(status === 'installed' ? `${name} added: the TV has it` : `${name} added. Tap it on the remote to test.`, 'info');
+    } catch (err) {
+      toast(err.message);
+    }
   } else if (form.dataset.form === 'relay') {
     const body = { host: form.host.value.trim(), username: form.username.value.trim(), password: form.password.value };
     relayBusy = true;
@@ -563,6 +640,12 @@ async function onSettingsClick(e) {
   const act = e.target.closest('[data-act]')?.dataset.act;
 
   if (act === 'pair') return pair(tv);
+  const swatch = e.target.closest('[data-swatch]');
+  if (swatch) return pickColour(swatch.closest('form'), swatch.dataset.swatch, swatch);
+  if (act === 'addapp-toggle') {
+    addAppOpen.has(tv.id) ? addAppOpen.delete(tv.id) : addAppOpen.add(tv.id);
+    return renderSettings();
+  }
   if (act === 'mac-ok') return updateTv(tv, { macConfirmed: true });
   if (act === 'remove') {
     if (!confirm(`Remove ${tv.name}?`)) return;
@@ -597,9 +680,17 @@ async function onSettingsClick(e) {
   }
 }
 
+/** Marks the chosen swatch and colours the "Check and add" button as a preview of the new app's button. */
+function pickColour(form, color, swatchEl) {
+  form.color.value = color;
+  form.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('on', s === swatchEl));
+  form.querySelector('.preview').setAttribute('style', tileStyle(color));
+}
+
 async function onSettingsChange(e) {
+  // Only the TV's own name and MAC fields; never fields inside a form on the card (like "Add an app").
   const card = e.target.closest('[data-tv]');
-  if (!card || !['name', 'mac'].includes(e.target.name)) return;
+  if (!card || e.target.closest('form') || !['name', 'mac'].includes(e.target.name)) return;
   const tv = state.tvs.find((t) => t.id === card.dataset.tv);
   await updateTv(tv, { [e.target.name]: e.target.value });
 }

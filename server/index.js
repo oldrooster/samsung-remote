@@ -104,7 +104,7 @@ app.patch('/api/tvs/:id', (req, res) => {
         typeof f === 'string'
           ? KNOWN_APPS.some((a) => a.key === f) && f
           : f?.name && Array.isArray(f.appIds) && f.appIds.length
-            ? { key: `custom-${f.appIds[0]}`, name: String(f.name), color: f.color || '#555555', appIds: f.appIds.map(String) }
+            ? { key: `custom-${f.appIds[0]}`, name: String(f.name), color: /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : '#555555', appIds: f.appIds.map(String) }
             : null,
       )
       .filter(Boolean);
@@ -278,6 +278,15 @@ app.post('/api/tvs/:id/power', async (req, res) => {
   // Some TVs in standby still accept a key press, which wakes them faster than WoL.
   if (info) await tvApi.sendKey(tv, tokenSaver(tv), 'KEY_POWER').catch(() => {});
   res.json({ action: 'wake' });
+});
+
+/** Is this app ID on the TV? For checking an ID before adding it as a favourite. */
+app.post('/api/tvs/:id/check-app', async (req, res) => {
+  const tv = requireTv(req, res);
+  if (!tv) return;
+  const appId = String(req.body.appId || '').trim();
+  if (!/^[\w.-]{3,64}$/.test(appId)) throw new HttpError(400, 'That doesn\'t look like an app ID (e.g. 3201907018807)');
+  res.json({ status: await tvApi.appStatus(tv.ip, appId) });
 });
 
 /** Installed apps, for picking favourites (2016–2019 TVs only; newer ones return []). */

@@ -109,6 +109,42 @@ svg { display: block; }
 }
 .fav:active, .fav.down { filter: brightness(1.25); transform: scale(0.96); }
 
+/* "Launch app" drop-down, used from three favourites up. */
+.app-launcher { position: relative; }
+.launcher {
+  width: 100%;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--raised);
+  font-weight: 700;
+}
+.launcher .chev { color: var(--muted); transition: transform 0.15s; }
+.launcher[aria-expanded='true'] .chev { transform: rotate(180deg); }
+.app-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line), 0 16px 40px rgb(0 0 0 / 0.5);
+  animation: fade 0.12s;
+}
+.app-menu[hidden] { display: none; }
+.app-menu .fav { min-width: 0; }
+
 /* The D-pad: a ring with four arrow wedges and an OK button in the middle. */
 .dpad {
   position: relative;
@@ -226,6 +262,25 @@ input[type='password']:focus { border-color: var(--accent); }
   font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
   background: var(--pressed); color: var(--muted); vertical-align: 2px;
 }
+
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15);
+}
+.swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+.swatch.custom {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  background: conic-gradient(#f44, #fd0, #4d4, #2cf, #44f, #e4e, #f44);
+}
+.swatch.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.fav.preview { justify-self: start; min-width: 0; height: 46px; }
 
 .slash { font-size: 22px; color: var(--muted); }
 input[type='text'].mask { width: 3.4em; flex: none; text-align: center; }

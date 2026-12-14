@@ -9,6 +9,7 @@ import path from 'node:path';
 import { load, save, data, findTv } from './store.js';
 import * as tvApi from './tv.js';
 import { wake } from './wol.js';
+import * as relay from './relay.js';
 import { scan } from './scan.js';
 import { KNOWN_APPS, DEFAULT_FAVOURITES, favouritesFor } from './apps.js';
 
@@ -29,6 +30,7 @@ function publicTv(tv) {
     ip: tv.ip,
     mac: tv.mac,
     model: tv.model,
+    networkType: tv.networkType || '',
     paired: tv.tokenAuth ? Boolean(tv.token) : Boolean(tv.pairedAt),
     favourites: favouritesFor(tv),
   };
@@ -71,6 +73,7 @@ app.post('/api/tvs', async (req, res) => {
     mac: s.mac,
     model: s.model,
     tokenAuth: s.tokenAuth,
+    networkType: s.networkType,
     token: null,
     favourites: [...DEFAULT_FAVOURITES],
   };
@@ -119,7 +122,13 @@ app.get('/api/tvs/:id/status', async (req, res) => {
   const tv = requireTv(req, res);
   if (!tv) return;
   const info = await tvApi.getInfo(tv.ip);
-  res.json(info ? { online: true, powerState: tvApi.summariseInfo(info).powerState } : { online: false, powerState: 'off' });
+  if (!info) return res.json({ online: false, powerState: 'off' });
+  const s = tvApi.summariseInfo(info);
+  if (s.networkType && s.networkType !== tv.networkType) {
+    tv.networkType = s.networkType; // TVs added before we tracked this get it here
+    save();
+  }
+  res.json({ online: true, powerState: s.powerState });
 });
 
 /**
@@ -134,6 +143,7 @@ app.post('/api/tvs/:id/pair', async (req, res) => {
   if (!info) throw new HttpError(502, 'The TV is off or unreachable. Turn it on and try again.');
   const s = tvApi.summariseInfo(info);
   tv.tokenAuth = s.tokenAuth;
+  tv.networkType = s.networkType;
   if (!tv.mac && s.mac) tv.mac = s.mac;
   try {
     const { ws, token } = await tvApi.openSocket({ ...tv, token: null }, 30000);
@@ -169,21 +179,70 @@ app.post('/api/tvs/:id/text', async (req, res) => {
   res.json({ ok: true });
 });
 
+/**
+ * Launching apps, learning per TV and per app what works. Each app has a list of attempts to try in order:
+ * every (app ID × method) pair. We remember which attempt we're on in tv.launches[appKey]:
+ *   { ids: [ranked app IDs], attempt: index, confirmed: bool, lastTap: time }
+ * - The phone gets its answer as soon as the launch is sent: no waiting on the TV.
+ * - In the background: if the TV confirms, we stick with that attempt for good; if it refuses, we move
+ *   to the next one and try it straight away; if it's silent (some TVs never answer), we keep it.
+ * - Tapping the same app again within RETRY_MS (before it's been confirmed) means "that didn't work":
+ *   we move on to the next attempt. So even a silent TV settles on whatever works, then stays fast.
+ */
+const RETRY_MS = 10000;
+
 app.post('/api/tvs/:id/launch', async (req, res) => {
   const tv = requireTv(req, res);
   if (!tv) return;
   const fav = favouritesFor(tv).find((a) => a.key === req.body.key) || KNOWN_APPS.find((a) => a.key === req.body.key);
   if (!fav) throw new HttpError(400, 'Unknown app');
-  // Once we've found which ID this TV uses, try it first next time.
-  tv.appIdCache ||= {};
-  const ids = [...new Set([tv.appIdCache[fav.key], ...fav.appIds].filter(Boolean))];
-  const used = await command(tv, () => tvApi.launchApp(tv, tokenSaver(tv), ids));
-  if (tv.appIdCache[fav.key] !== used) {
-    tv.appIdCache[fav.key] = used;
-    save();
+
+  tv.launches ||= {};
+  delete tv.appIdCache; // replaced by tv.launches
+  let memo = tv.launches[fav.key];
+  if (!memo || !sameIds(memo.ids, fav.appIds)) {
+    memo = tv.launches[fav.key] = { ids: await tvApi.rankAppIds(tv.ip, fav.appIds), attempt: 0, confirmed: false };
   }
+  const now = Date.now();
+  if (!memo.confirmed && memo.lastTap && now - memo.lastTap < RETRY_MS) {
+    memo.attempt = (memo.attempt + 1) % attemptCount(memo);
+    console.log(`[${tv.name}] ${fav.name} tapped again quickly, so trying ${describe(memo)}`);
+  }
+  memo.lastTap = now;
+  save();
+
+  await command(tv, () => tryLaunch(tv, fav, memo, attemptCount(memo)));
   res.json({ ok: true });
 });
+
+const attemptCount = (memo) => memo.ids.length * tvApi.LAUNCH_METHODS.length;
+const attemptOf = (memo) => ({
+  appId: memo.ids[Math.floor(memo.attempt / tvApi.LAUNCH_METHODS.length)],
+  method: tvApi.LAUNCH_METHODS[memo.attempt % tvApi.LAUNCH_METHODS.length],
+});
+const describe = (memo) => {
+  const { appId, method } = attemptOf(memo);
+  return `${appId} as ${method}`;
+};
+const sameIds = (ranked, ids) => ranked?.length === ids.length && ids.every((id) => ranked.includes(id));
+
+/** Sends the current attempt; learns from the TV's answer in the background. `left` caps auto-fallbacks. */
+async function tryLaunch(tv, fav, memo, left) {
+  const { appId, method } = attemptOf(memo);
+  const { outcome } = await tvApi.launchWith(tv, tokenSaver(tv), appId, method);
+  outcome.then((result) => {
+    console.log(`[${tv.name}] ${fav.name}: ${appId} as ${method}: ${result}`);
+    if (result === 'ok' && !memo.confirmed) {
+      memo.confirmed = true;
+      save();
+    } else if (result === 'refused' && left > 1) {
+      memo.confirmed = false;
+      memo.attempt = (memo.attempt + 1) % attemptCount(memo);
+      save();
+      tryLaunch(tv, fav, memo, left - 1).catch((err) => console.log(`[${tv.name}] ${fav.name}: ${err.message}`));
+    }
+  });
+}
 
 /**
  * Power is a toggle. If the TV is on, send KEY_POWER. If it's off, the websocket is gone, so the only
@@ -199,7 +258,11 @@ app.post('/api/tvs/:id/power', async (req, res) => {
     return res.json({ action: 'off' });
   }
   if (!tv.mac) throw new HttpError(400, 'The TV is off and its MAC address is unknown, so it can\'t be woken. Add it in Settings.');
-  await wake(tv.mac, tv.ip);
+  try {
+    await wake(tv.mac, tv.ip, relayConfig());
+  } catch (err) {
+    throw new HttpError(502, err.message);
+  }
   // Some TVs in standby still accept a key press, which wakes them faster than WoL.
   if (info) await tvApi.sendKey(tv, tokenSaver(tv), 'KEY_POWER').catch(() => {});
   res.json({ action: 'wake' });
@@ -227,7 +290,47 @@ async function command(tv, fn) {
 
 app.get('/api/apps', (req, res) => res.json(KNOWN_APPS));
 
-app.get('/api/settings', (req, res) => res.json(data().settings));
+/** Settings for the phone: never includes the relay's token. */
+app.get('/api/settings', (req, res) => {
+  const r = relayConfig();
+  res.json({ subnet: data().settings.subnet, relay: r ? { host: r.host, url: r.url, fromEnv: !data().settings.relay } : null });
+});
+
+// ---------- Wake-on-LAN relay ----------
+
+/** The relay set up in Settings, or else one given by WOL_RELAY_URL / WOL_RELAY_TOKEN. */
+function relayConfig() {
+  if (data().settings.relay) return data().settings.relay;
+  const url = process.env.WOL_RELAY_URL;
+  return url ? { host: new URL(url).hostname, url: url.replace(/\/$/, ''), token: process.env.WOL_RELAY_TOKEN || '' } : null;
+}
+
+app.get('/api/relay/status', async (req, res) => {
+  const r = relayConfig();
+  res.json(r ? await relay.check(r) : { ok: false, error: 'No relay set up' });
+});
+
+/** SSH into the machine and install the relay. The password is used for this request only. */
+app.post('/api/relay/install', async (req, res) => {
+  const host = String(req.body.host || '').trim();
+  const username = String(req.body.username || '').trim();
+  const password = String(req.body.password || '');
+  if (!/^[\w.-]+$/.test(host)) throw new HttpError(400, 'Enter the IP address of the machine, like 10.0.2.5');
+  if (!/^[a-z_][\w.-]*$/i.test(username)) throw new HttpError(400, 'Enter the SSH username');
+  try {
+    data().settings.relay = await relay.install({ host, username, password });
+  } catch (err) {
+    throw new HttpError(502, err.message);
+  }
+  save();
+  res.json({ ok: true });
+});
+
+app.delete('/api/relay', (req, res) => {
+  delete data().settings.relay;
+  save();
+  res.status(204).end();
+});
 
 app.post('/api/scan', async (req, res) => {
   const subnet = String(req.body.subnet || data().settings.subnet || '').trim();

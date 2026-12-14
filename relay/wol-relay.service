@@ -1,0 +1,22 @@
+# systemd service for the Wake-on-LAN relay. Install on the Pi (see README.md, "Turning TVs on"):
+#   sudo cp wol-relay.py /usr/local/bin/ && sudo cp wol-relay.service /etc/systemd/system/
+#   sudo systemctl edit wol-relay     # optional: set the token (see below)
+#   sudo systemctl enable --now wol-relay
+
+[Unit]
+Description=Wake-on-LAN relay for the TV remote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/wol-relay.py
+# Set the same token here and in the remote's WOL_RELAY_TOKEN, via `sudo systemctl edit wol-relay`:
+#   [Service]
+#   Environment=WOL_RELAY_TOKEN=some-long-random-string
+Environment=WOL_RELAY_PORT=9009
+Restart=always
+# Runs as a throwaway unprivileged user; sending broadcasts needs no special rights.
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

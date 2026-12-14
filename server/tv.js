@@ -38,6 +38,9 @@ export function summariseInfo(info) {
     mac: d.wifiMac || '',
     powerState: d.PowerState || 'on', // 2016–17 models don't report it; if they answer they're on
     tokenAuth: d.TokenAuthSupport === 'true',
+    // 'wired' or 'wireless'. Matters for Wake-on-LAN: the API only reports the Wi-Fi MAC (wifiMac),
+    // which won't wake a TV that's plugged in by cable.
+    networkType: d.networkType || '',
   };
 }
 
@@ -135,7 +138,7 @@ async function getSocket(tv, onToken) {
   }
   if (entry?.pending) return entry.pending;
 
-  entry = { ws: null, idleTimer: null, pending: null };
+  entry = { ws: null, idleTimer: null, pending: null, listeners: new Set() };
   pool.set(tv.id, entry);
   entry.pending = openSocket(tv, 5000)
     .then(({ ws, token }) => {
@@ -144,7 +147,17 @@ async function getSocket(tv, onToken) {
       entry.pending = null;
       ws.on('close', () => pool.get(tv.id) === entry && pool.delete(tv.id));
       ws.on('error', () => {});
-      ws.on('message', (raw) => entry.onMessage?.(raw));
+      ws.on('message', (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw.toString());
+        } catch {
+          return;
+        }
+        // Log anything the TV says about apps or errors: it's the only clue when a launch does nothing.
+        if (/^ed\.|^ms\.error/.test(msg.event || '')) console.log(`[${tv.name}] TV says:`, JSON.stringify(msg).slice(0, 300));
+        for (const listener of entry.listeners) listener(msg);
+      });
       bumpIdle(tv.id, entry);
       return ws;
     })
@@ -163,6 +176,23 @@ function bumpIdle(id, entry) {
 async function send(tv, onToken, payload) {
   const ws = await getSocket(tv, onToken);
   ws.send(JSON.stringify(payload));
+}
+
+/** Sends, then waits (up to timeoutMs) for a reply that matches(msg). Resolves the reply, or null on timeout. */
+async function request(tv, onToken, payload, matches, timeoutMs) {
+  const ws = await getSocket(tv, onToken);
+  const entry = pool.get(tv.id);
+  return new Promise((resolve) => {
+    const listener = (msg) => matches(msg) && done(msg);
+    const timer = setTimeout(() => done(null), timeoutMs);
+    function done(msg) {
+      clearTimeout(timer);
+      entry?.listeners.delete(listener);
+      resolve(msg);
+    }
+    entry?.listeners.add(listener);
+    ws.send(JSON.stringify(payload));
+  });
 }
 
 // ---------- Commands ----------
@@ -184,52 +214,52 @@ export async function sendText(tv, onToken, text) {
   await send(tv, onToken, { method: 'ms.remote.control', params: { TypeOfRemote: 'SendInputEnd' } });
 }
 
+export const LAUNCH_METHODS = ['DEEP_LINK', 'NATIVE_LAUNCH', 'REST'];
+
 /**
- * Launch an app. Apps can have different IDs on different TV years, so we try each until one is installed,
- * then launch it over the websocket (works on all years) and also over REST if the socket path fails.
- * Returns the ID that worked, so the caller can remember it for this TV.
+ * Which of an app's IDs does this TV have? Asks the TV about each (2016–19 TVs answer; newer ones may
+ * not, then all of them stay in play, best guess first). Returns the IDs in the order to try.
  */
-export async function launchApp(tv, onToken, appIds) {
-  let chosen = appIds[0];
-  if (appIds.length > 1) {
-    for (const id of appIds) {
-      if (await appExists(tv.ip, id)) {
-        chosen = id;
-        break;
-      }
-    }
+export async function rankAppIds(ip, appIds) {
+  if (appIds.length < 2) return appIds;
+  for (const id of appIds) {
+    if (await appExists(ip, id)) return [id, ...appIds.filter((x) => x !== id)];
   }
-  try {
-    await send(tv, onToken, {
-      method: 'ms.channel.emit',
-      params: { event: 'ed.apps.launch', to: 'host', data: { appId: chosen, action_type: 'DEEP_LINK' } },
-    });
-  } catch (err) {
-    if (!(await restLaunch(tv.ip, chosen).catch(() => false))) throw err;
-  }
-  return chosen;
+  return appIds;
 }
 
-/** Installed apps as [{ appId, name }]. Works on 2016–2019 TVs; newer ones ignore the request (we time out → []). */
+/**
+ * One launch attempt: app ID + method (DEEP_LINK / NATIVE_LAUNCH over the websocket, or REST for
+ * 2016–19 TVs). Returns as soon as the request is sent, with `outcome`: a promise of what the TV said:
+ *   'ok'      the TV confirmed it
+ *   'refused' the TV said no
+ *   'silent'  no answer within a few seconds (some TVs never answer, even when the launch works)
+ * Throws straight away only if the TV can't be reached at all.
+ */
+export async function launchWith(tv, onToken, appId, method) {
+  if (method === 'REST') {
+    const ok = await restLaunch(tv.ip, appId).catch(() => false);
+    return { outcome: Promise.resolve(ok ? 'ok' : 'refused') };
+  }
+  await getSocket(tv, onToken); // surfaces "TV is off" now, rather than in the background
+  const outcome = request(
+    tv,
+    onToken,
+    { method: 'ms.channel.emit', params: { event: 'ed.apps.launch', to: 'host', data: { appId, action_type: method } } },
+    (m) => m.event === 'ed.apps.launch' || m.event === 'ms.error',
+    3000,
+  ).then((reply) => (!reply ? 'silent' : reply.event === 'ed.apps.launch' && Number(reply.data) === 200 ? 'ok' : 'refused'));
+  return { outcome };
+}
+
+/** Installed apps as [{ appId, name }]. Works on 2016–2019 TVs; newer ones may ignore the request (→ []). */
 export async function listInstalledApps(tv, onToken) {
-  const ws = await getSocket(tv, onToken);
-  const entry = pool.get(tv.id);
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => done([]), 4000);
-    function done(list) {
-      clearTimeout(timer);
-      if (entry) entry.onMessage = null;
-      resolve(list);
-    }
-    if (entry)
-      entry.onMessage = (raw) => {
-        try {
-          const msg = JSON.parse(raw.toString());
-          if (msg.event === 'ed.installedApp.get') done((msg.data?.data || []).map((a) => ({ appId: a.appId, name: a.name })));
-        } catch {
-          /* ignore */
-        }
-      };
-    ws.send(JSON.stringify({ method: 'ms.channel.emit', params: { event: 'ed.installedApp.get', to: 'host' } }));
-  });
+  const reply = await request(
+    tv,
+    onToken,
+    { method: 'ms.channel.emit', params: { event: 'ed.installedApp.get', to: 'host' } },
+    (m) => m.event === 'ed.installedApp.get',
+    4000,
+  );
+  return (reply?.data?.data || []).map((a) => ({ appId: a.appId, name: a.name }));
 }

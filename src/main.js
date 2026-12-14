@@ -26,6 +26,8 @@ const ICON = {
   keyboard: svg('<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/>'),
   tv: svg('<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/>', 40),
   close: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
+  share: svg('<path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/>', 18),
+  addBox: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/>', 18),
 };
 
 // ---------- State ----------
@@ -291,8 +293,109 @@ let scanResults = null;
 let scanning = false;
 const installedApps = {}; // tv id → [{ appId, name }] once loaded
 
+// --- Installing as a home-screen app ---
+// Android/Chrome/Edge offer a real install prompt (beforeinstallprompt). iPhone and iPad don't let a page
+// install itself: it has to go through the Share menu, so for those we show the steps instead.
+let installPrompt = null;
+let showIosSteps = false;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  renderSettings();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  renderSettings();
+});
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// iPadOS pretends to be a Mac, so also count a "Mac" with a touch screen.
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const isIpad = () => !/iPhone|iPod/.test(navigator.userAgent);
+
+function installSection() {
+  if (isInstalled()) return '';
+  if (installPrompt) {
+    return `<h3>App</h3><button class="btn primary" data-act="install">Add to Home Screen</button>`;
+  }
+  if (!isIos()) return '';
+  return `
+    <h3>App</h3>
+    ${
+      showIosSteps
+        ? `<ol class="steps">
+            <li>In Safari, tap the Share button ${ICON.share} ${isIpad() ? 'at the top right' : 'at the bottom'} (on newer iOS it may be under <b>•••</b>).</li>
+            <li>Scroll down and tap <b>Add to Home Screen</b> ${ICON.addBox}.</li>
+            <li>Tap <b>Add</b>. The remote opens full-screen from its own icon.</li>
+          </ol>`
+        : `<button class="btn primary" data-act="install">Add to Home Screen</button>`
+    }`;
+}
+
 function openSettings() {
   openSheet(renderSettings);
+  refreshRelayStatus();
+}
+
+// --- Wake relay: a helper on the TVs' network that sends Wake-on-LAN for us ---
+
+let relayStatus = null; // { ok, error } from the server
+let relayBusy = false;
+let relayError = '';
+
+async function refreshRelayStatus() {
+  if (!state.settings.relay) return;
+  relayStatus = await api('/api/relay/status').catch((err) => ({ ok: false, error: err.message }));
+  renderSettings();
+}
+
+// Folded away by default: most people only need it when the server and TVs are on different networks.
+let relayOpen = false;
+
+function relaySection() {
+  const r = state.settings.relay;
+  const summary = r
+    ? `<span class="dot ${relayStatus?.ok ? 'on' : ''}"></span>
+       <span class="grow"><div>Configure Wake-on-LAN</div>
+         <div class="sub">Relay on ${esc(r.host)}: ${relayStatus ? (relayStatus.ok ? 'working' : 'not working') : 'checking…'}</div></span>`
+    : `<span class="grow"><div>Configure Wake-on-LAN <span class="badge">Optional</span></div>
+         <div class="sub">Only needed if the TVs won't turn on</div></span>`;
+  return `
+    <h3>Turning TVs on</h3>
+    <button class="list-item toggle ${relayOpen ? 'open' : ''}" data-act="relay-toggle" aria-expanded="${relayOpen}">
+      ${summary}<span class="chev">${ICON.chevron}</span>
+    </button>
+    ${relayOpen ? relayBody(r) : ''}`;
+}
+
+function relayBody(r) {
+  return `
+    <div class="fold">
+      <p class="note">The power button wakes TVs with Wake-on-LAN, which only reaches TVs on the
+        <b>same network</b> as this server. If your TVs are on a different network or subnet, add a helper on
+        the TVs' network, like a Raspberry Pi: enter its SSH login and the remote installs the helper there.
+        The password is used once and not kept.</p>
+      ${
+        r && relayStatus && !relayStatus.ok
+          ? `<p class="note warn">${esc(relayStatus.error)}</p>`
+          : ''
+      }
+      ${
+        relayBusy
+          ? '<div class="inline"><span class="spinner"></span><span class="note" style="margin:0">Installing… (this takes a few seconds)</span></div>'
+          : `<form class="relay-form" data-form="relay">
+              <input type="text" name="host" inputmode="decimal" placeholder="Helper's IP, e.g. 10.0.2.5" value="${esc(r?.host || '')}" />
+              <div class="inline">
+                <input type="text" name="username" autocapitalize="off" autocomplete="off" placeholder="Username" />
+                <input type="password" name="password" autocomplete="off" placeholder="Password" />
+              </div>
+              <div class="inline">
+                <button class="btn ${r ? '' : 'primary'}">${r ? 'Reinstall' : 'Install helper'}</button>
+                ${r && !r.fromEnv ? '<button type="button" class="btn danger" data-act="relay-forget">Forget helper</button>' : ''}
+              </div>
+            </form>`
+      }
+      ${relayError ? `<p class="note warn">${esc(relayError)}</p>` : ''}
+    </div>`;
 }
 
 function renderSettings(sheet = $('.sheet[data-kind="settings"]')) {
@@ -314,7 +417,9 @@ function renderSettings(sheet = $('.sheet[data-kind="settings"]')) {
     <form class="inline" data-form="manual" style="margin-top:10px">
       <input type="text" name="ip" inputmode="decimal" placeholder="TV IP, e.g. 192.168.1.50" />
       <button class="btn">Add</button>
-    </form>`;
+    </form>
+    ${relaySection()}
+    ${installSection()}`;
 
   if (!sheet.dataset.wired) {
     sheet.dataset.wired = '1';
@@ -345,6 +450,13 @@ function tvCard(tv) {
       </div>
       <label class="sub">MAC address (for turning it on)</label>
       <input type="text" name="mac" value="${esc(tv.mac)}" placeholder="aa:bb:cc:dd:ee:ff" />
+      ${
+        tv.networkType === 'wired'
+          ? `<p class="note warn" style="margin:0">This TV is plugged in by cable, but Samsung only reports its Wi-Fi MAC,
+              which won't wake it. Enter the cable MAC: with the TV on, run <code>ip neigh show ${esc(tv.ip)}</code>
+              on the server, or find the TV in your router's device list.</p>`
+          : ''
+      }
       <label class="sub">Favourite apps</label>
       <div class="chips">
         ${state.apps.map((a) => `<button class="chip ${favKeys.has(a.key) ? 'on' : ''}" data-fav="${a.key}">${esc(a.name)}</button>`).join('')}
@@ -399,12 +511,49 @@ async function onSettingsSubmit(e) {
     renderSettings();
   } else if (form.dataset.form === 'manual') {
     addTv(form.ip.value.trim());
+  } else if (form.dataset.form === 'relay') {
+    const body = { host: form.host.value.trim(), username: form.username.value.trim(), password: form.password.value };
+    relayBusy = true;
+    relayError = '';
+    renderSettings();
+    try {
+      await api('/api/relay/install', { body });
+      state.settings = await api('/api/settings');
+      relayStatus = { ok: true };
+      toast('Wake relay installed', 'info');
+    } catch (err) {
+      relayError = err.message;
+    }
+    relayBusy = false;
+    renderSettings();
   }
 }
 
 async function onSettingsClick(e) {
   const addBtn = e.target.closest('[data-add]');
   if (addBtn) return addTv(addBtn.dataset.add);
+
+  if (e.target.closest('[data-act="relay-toggle"]')) {
+    relayOpen = !relayOpen;
+    return renderSettings();
+  }
+
+  if (e.target.closest('[data-act="relay-forget"]')) {
+    if (!confirm('Forget the wake relay? (It stays installed on that machine.)')) return;
+    await api('/api/relay', { method: 'DELETE' }).catch((err) => toast(err.message));
+    state.settings = await api('/api/settings');
+    relayStatus = null;
+    return renderSettings();
+  }
+
+  if (e.target.closest('[data-act="install"]')) {
+    if (installPrompt) {
+      installPrompt.prompt();
+      await installPrompt.userChoice;
+      installPrompt = null;
+    } else showIosSteps = true;
+    return renderSettings();
+  }
 
   const card = e.target.closest('[data-tv]');
   if (!card) return;

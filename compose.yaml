@@ -11,6 +11,9 @@ services:
     environment:
       TZ: Pacific/Auckland
       # SCAN_SUBNET: 192.168.1.0/24   # pre-fills the Scan box (you can also just type it in the app)
+      # Wake-on-LAN relay on the TVs' network (relay/ in this repo), for turning TVs on:
+      WOL_RELAY_URL: ${WOL_RELAY_URL:-}
+      WOL_RELAY_TOKEN: ${WOL_RELAY_TOKEN:-}
     volumes:
       - ./data:/data
     networks:

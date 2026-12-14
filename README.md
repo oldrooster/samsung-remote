@@ -37,6 +37,8 @@ LAN-only. Over HTTPS, phones can "Add to Home Screen" for a full-screen app.
 | `DATA_DIR` | `./data` (`/data` in Docker) | Where TVs, tokens and settings are saved |
 | `SCAN_SUBNET` | (empty) | Pre-fills the Scan box, e.g. `192.168.1.0/24` |
 | `WOL_BROADCAST` | (none) | An extra address to send Wake-on-LAN packets to |
+| `WOL_RELAY_URL` | (none) | Wake-on-LAN relay on the TVs' network, e.g. `http://10.0.2.5:9009` |
+| `WOL_RELAY_TOKEN` | (none) | Shared secret for the relay (same as on the relay) |
 
 ## Adding a TV
 
@@ -51,15 +53,43 @@ Device Connection Manager → Device List, delete "Home Remote", then Re-pair.
 
 ## Turning TVs on
 
-When a TV is off, its network remote API is off too, so power-on uses Wake-on-LAN (the TV's MAC is
-filled in automatically when it's added). On the TV, turn on **Power On with Mobile** (2016–2018:
-Settings → General → Network → Expert Settings) or **Network Standby**.
+When a TV is off, its network remote API is off too, so power-on uses Wake-on-LAN. On each TV, turn on
+**Power On with Mobile** (Settings → General → Network → Expert Settings). Check the MAC in Settings:
+Samsung only reports the Wi-Fi MAC, so for a TV on a cable, enter its wired MAC (from your router's
+device list).
 
-From inside a Docker bridge network, Wake-on-LAN broadcasts usually can't reach the LAN. The app
-sends the packet straight to the TV's IP and to the subnet broadcast as well, which often works for a
-TV in standby, but not always. If power-on doesn't work for you, run the container with
-`network_mode: host` (and point Caddy at `<homelab-ip>:3000`). Everything else, including power-off,
-works in the bridge network.
+Wake-on-LAN packets are broadcasts, which can't leave a Docker bridge network or cross from one subnet
+to another. If the server isn't on the TVs' network, run the small **wake relay** on something that is
+(a Raspberry Pi, say). It's one Python file with no dependencies.
+
+**Easy way:** in the remote, Settings → **Wake relay**: enter the Pi's IP, SSH username and password, and
+tap Install relay. The remote SSHes in, installs the relay as a systemd service with a random token, and
+checks it works. The password is used once and not saved; the user needs sudo. Python 3 and systemd
+must be on the Pi (they are on Raspberry Pi OS).
+
+**By hand,** if the Pi only allows SSH keys:
+
+```sh
+# On the Pi, from this repo's relay/ folder:
+sudo cp wol-relay.py /usr/local/bin/ && sudo cp wol-relay.service /etc/systemd/system/
+sudo systemctl edit wol-relay        # add the two lines below, with your own random token
+#   [Service]
+#   Environment=WOL_RELAY_TOKEN=some-long-random-string
+sudo systemctl enable --now wol-relay
+curl http://localhost:9009/healthz   # {"ok": true}
+```
+
+Then add to the remote's `.env` and restart it (`docker compose up -d`). A relay set up in Settings
+takes priority over these:
+
+```sh
+WOL_RELAY_URL=http://10.0.2.5:9009
+WOL_RELAY_TOKEN=some-long-random-string
+```
+
+Without a relay, the remote sends the packet straight to the TV's IP and the subnet broadcast, which
+sometimes works when the server and TVs share a network. Everything else, including power-off, works
+either way.
 
 ## How it works
 

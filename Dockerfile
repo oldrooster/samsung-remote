@@ -20,6 +20,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN apk add --no-cache su-exec && npm ci --omit=dev && npm cache clean --force
 COPY server ./server
+COPY relay ./relay
 COPY --from=build /app/dist ./dist
 COPY entrypoint.sh /entrypoint.sh
 # The server runs as "node" (uid 1000): entrypoint.sh fixes the mounted /data's owner, then drops to it.

@@ -18,12 +18,14 @@ FROM node:24-alpine
 ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN apk add --no-cache su-exec && npm ci --omit=dev && npm cache clean --force
 COPY server ./server
 COPY --from=build /app/dist ./dist
-RUN mkdir -p /data && chown node /data
-USER node
+COPY entrypoint.sh /entrypoint.sh
+# The server runs as "node" (uid 1000): entrypoint.sh fixes the mounted /data's owner, then drops to it.
+RUN chmod +x /entrypoint.sh && mkdir -p /data && chown node /data
 VOLUME /data
 EXPOSE 3000
 HEALTHCHECK --interval=60s --timeout=5s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
+ENTRYPOINT ["/entrypoint.sh"]
 CMD ["node", "server/index.js"]
